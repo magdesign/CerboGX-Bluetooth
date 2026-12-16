@@ -20,35 +20,44 @@ Tested with a Cerbo GX on Venus OS v3.66 and a OnePlus 6 (Fedora).
 
 ## What is sent
 
-Every 5 s the Cerbo reads from its D-Bus: battery state of charge,
-voltage, current, power, time to go and temperature
+Every 10 s the Cerbo reads from its D-Bus: battery state of charge,
+voltage, current, power and temperature
 (`com.victronenergy.system /Dc/Battery/*`), lowest and highest cell
 voltage (from the active battery service, i.e. the BMS), solar power
-(`/Dc/Pv/Power`) and AC loads (`/Ac/Consumption/L1..L3/Power`, summed),
-and puts them in an extra Bluetooth LE advertisement. Victron's own
-advertisement (VictronConnect) is left alone: the Cerbo's controller
-has 4 advertising slots and Victron uses one.
+(`/Dc/Pv/Power`), AC loads (`/Ac/Consumption/L1..L3/Power`, summed)
+and its own IPv4 address, and puts them in a Bluetooth LE
+advertisement sent every 250 ms.
+
+**Victron's own Bluetooth advertisement is switched off**
+(`vesmart-server`, used by VictronConnect to find the Cerbo and show
+its network settings). The Cerbo's Bluetooth chip (Realtek RTL8723D)
+sends one advertisement at a time; with Victron's and ours, BlueZ
+swapped them every 2 s, about 3 commands a second to the chip around
+the clock, and after a while the chip stopped sending anything until
+the Cerbo was rebooted. With one advertisement the chip gets a few
+commands a minute. VictronConnect still reaches the Cerbo over Wi-Fi
+or Ethernet; `uninstall.sh` switches Victron's advertisement on again.
 
 Manufacturer data, company id `0xFFFF` (no company, so Victron apps
 ignore it), 24 bytes, little endian (with the flags this fills the 31
-bytes of an advertisement exactly). Version 1 had only the first 14
-bytes; the reader understands both.
+bytes of an advertisement exactly). The reader also understands the
+older versions 1 and 2 (same first 11 bytes, then time to go and a
+counter; no IP).
 
 | Offset | Type | Value |
 |---|---|---|
 | 0 | 2 bytes | `MB` (magic) |
-| 2 | u8 | version, 2 |
+| 2 | u8 | version, 3 |
 | 3 | u16 | state of charge, 0.1 % (`0xFFFF` unknown) |
 | 5 | u16 | voltage, 0.01 V (`0xFFFF` unknown) |
 | 7 | i16 | current, 0.1 A, + = charging (`0x7FFF` unknown) |
 | 9 | i16 | power, W (`0x7FFF` unknown) |
-| 11 | u16 | time to go, minutes (`0xFFFF` unknown) |
-| 13 | u8 | counter, +1 on every change |
-| 14 | i16 | battery temperature, 0.1 °C (`0x7FFF` unknown) |
-| 16 | u16 | lowest cell voltage, mV (`0xFFFF` unknown) |
-| 18 | u16 | highest cell voltage, mV (`0xFFFF` unknown) |
-| 20 | u16 | solar power, W (`0xFFFF` unknown) |
-| 22 | u16 | AC loads, W (`0xFFFF` unknown) |
+| 11 | i16 | battery temperature, 0.1 °C (`0x7FFF` unknown) |
+| 13 | u16 | lowest cell voltage, mV (`0xFFFF` unknown) |
+| 15 | u8 | highest minus lowest cell voltage, mV (`0xFF` unknown) |
+| 16 | u16 | solar power, W (`0xFFFF` unknown) |
+| 18 | u16 | AC loads, W (`0xFFFF` unknown) |
+| 20 | 4 bytes | Cerbo IPv4 address: LAN (Ethernet or Wi-Fi client) if it has one, else its hotspot address; `0.0.0.0` none |
 
 It is not encrypted: anyone nearby with a Bluetooth scanner can read
 the battery level.
@@ -73,7 +82,8 @@ the battery level.
    ```
 
 `install.sh` copies the files to `/data/magi-ble-battery/`, adds one
-line to `/data/rc.local` (start at boot), and starts it. `/data`
+line to `/data/rc.local` (start at boot), and starts it; `run.sh`
+switches Victron's own Bluetooth advertisement off (see above). `/data`
 survives Venus OS firmware updates. Running it again updates the files
 and restarts the broadcast.
 
@@ -81,7 +91,7 @@ Check it:
 ```
 ssh root@172.24.24.1 "cat /var/log/magi-ble-battery.log"
 ```
-should show `advertising, payload 4d4202...`.
+should show `advertising, payload 4d4203...`.
 
 SSH on LAN can be switched off again afterwards; the broadcast keeps
 running.
@@ -94,7 +104,8 @@ ssh root@172.24.24.1 "sh /tmp/uninstall.sh && rm /tmp/uninstall.sh"
 ```
 
 This stops it, removes `/data/magi-ble-battery/` and the line in
-`/data/rc.local`. Nothing else on the Cerbo was changed.
+`/data/rc.local`, and switches Victron's own Bluetooth advertisement
+on again. Nothing else on the Cerbo was changed.
 
 ## Read the levels on the OP6
 
@@ -112,7 +123,7 @@ bluetoothctl power on
 ~/.local/bin/read-battery.py              # once, prints:
                                           #   Battery 55.0 %  discharging  49.75 V  -1.1 A  -54 W
                                           #   Temp 9.0 °C  cells 3.316 - 3.320 V
-                                          #   Solar 0 W  AC loads 43 W
+                                          #   Solar 0 W  AC loads 43 W  Cerbo IP 172.24.24.1
 ~/.local/bin/read-battery.py --watch      # print every change, Ctrl+C to stop
 ~/.local/bin/read-battery.py --json       # one JSON line, for scripts
 ```
@@ -167,25 +178,19 @@ Things to know:
 
 ## Troubleshooting
 
-The Cerbo's Bluetooth (a Realtek RTL8723D Wi-Fi + Bluetooth chip on USB
-inside the case) is much weaker than a SmartSolar's: in one test the Cerbo
-received the SmartSolar at -48 dBm, a PC further away still at -78
-dBm, but that PC did not hear the Cerbo at all. Near the edge of the
-range packets get through only now and then, so a read can take from a
-few seconds to a minute, or fail.
+The first version sent our advertisement next to Victron's. After a
+while the Cerbo stopped sending over Bluetooth at all (VictronConnect
+could not see it either) while the chip still reported advertising as
+enabled; reloading the Bluetooth firmware did not help, only a reboot.
+Without our broadcast, after a reboot, the Cerbo was heard at -51 to
+-55 dBm from 1.5 m. That is why Victron's advertisement is now
+switched off (see "What is sent").
 
-To help with that, the broadcast uses a 100 ms interval (the shortest
-allowed for this kind of advertisement; Victron's own uses 152.5 ms)
-and the reader waits up to 60 s. A BlueZ advertisement `Duration`
-(more air time for ours) is not used: with it the Cerbo stopped
-sending Victron's advertisement, so VictronConnect would not find the
-Cerbo any more.
-
-What really helps is a shorter distance or fewer walls between the
-phone and the Cerbo.
-
-Once (2026-12-16) the phone received nothing from the Cerbo for a long
-time, not even Victron's own Cerbo advertisement, while the Cerbo
-reported advertising as enabled; rebooting the Cerbo made it work
-again. Reloading the Bluetooth firmware or switching Bluetooth off and
-on did not help, so it was probably the range and not the Cerbo.
+`tools/ble-watch.py` (on the phone) logs every 5 minutes how often and
+how strong the Cerbo, our broadcast and the SmartSolar were heard in a
+30 s scan:
+```
+systemd-run --user --unit cerbo-ble-watch --collect python3 -u ~/ble-watch.py
+cat ~/cerbo-ble-watch.log
+systemctl --user stop cerbo-ble-watch
+```

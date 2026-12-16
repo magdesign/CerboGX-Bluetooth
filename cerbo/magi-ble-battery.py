@@ -4,31 +4,37 @@
 # without Wi-Fi, pairing or a connection.
 #
 # Reads the battery, solar and AC load values from the Venus OS D-Bus
-# every 5 s and puts them in
-# the manufacturer data of an extra, non-connectable BlueZ
-# advertisement (company id 0xFFFF = none/test, so Victron apps ignore
-# it). Victron's own vesmart-server advertisement is not touched: the
-# controller has several advertising instances.
+# every 10 s and puts them in the manufacturer data of a
+# non-connectable BlueZ advertisement (company id 0xFFFF = none/test,
+# so Victron apps ignore it).
 #
-# Payload, little endian (24 bytes; with the flags it fills the 31 bytes
-# of a legacy advertisement exactly):
+# Victron's own advertisement (vesmart-server, for VictronConnect) is
+# switched off by run.sh: the Cerbo's RTL8723D sends one advertisement
+# at a time, and with two BlueZ swaps them every 2 s, about 3 HCI
+# commands a second around the clock; after a while the chip stopped
+# sending anything until the Cerbo was rebooted.
+#
+# Payload version 3, little endian, 24 bytes (with the flags BlueZ adds
+# this fills the 31 bytes of an advertisement):
 #   0  'M' 'B'   magic
-#   2  u8        version (2)
-#   3  u16       state of charge, 0.1 %   (0xFFFF = unknown)
-#   5  u16       voltage, 0.01 V          (0xFFFF = unknown)
-#   7  i16       current, 0.1 A, + = charging (0x7FFF = unknown)
-#   9  i16       power, W                 (0x7FFF = unknown)
-#  11  u16       time to go, minutes      (0xFFFF = unknown)
-#  13  u8        counter, +1 per change (lets the reader spot stale data)
-#  14  i16       battery temperature, 0.1 degC (0x7FFF = unknown)
-#  16  u16       lowest cell voltage, mV  (0xFFFF = unknown)
-#  18  u16       highest cell voltage, mV (0xFFFF = unknown)
-#  20  u16       solar power, W           (0xFFFF = unknown)
-#  22  u16       AC loads, W, all phases  (0xFFFF = unknown)
+#   2  u8        version (3)
+#   3  u16       state of charge, 0.1 %          (0xFFFF = unknown)
+#   5  u16       voltage, 0.01 V                 (0xFFFF = unknown)
+#   7  i16       current, 0.1 A, + = charging    (0x7FFF = unknown)
+#   9  i16       power, W                        (0x7FFF = unknown)
+#  11  i16       battery temperature, 0.1 degC   (0x7FFF = unknown)
+#  13  u16       lowest cell voltage, mV         (0xFFFF = unknown)
+#  15  u8        highest minus lowest cell, mV   (0xFF = unknown)
+#  16  u16       solar power, W                  (0xFFFF = unknown)
+#  18  u16       AC loads, W, all phases         (0xFFFF = unknown)
+#  20  4 bytes   IPv4 address of the Cerbo: LAN (Ethernet or Wi-Fi
+#                client) if it has one, else its hotspot (0.0.0.0 = none)
 #
 # Exits on any BlueZ problem; run.sh restarts it.
 
+import socket
 import struct
+import subprocess
 import sys
 
 import dbus
@@ -40,13 +46,9 @@ COMPANY = 0xFFFF
 AD_PATH = '/com/magi/battery/advertisement0'
 AD_IFACE = 'org.bluez.LEAdvertisement1'
 PROP_IFACE = 'org.freedesktop.DBus.Properties'
-PERIOD_S = 5
-# The Cerbo's controller (RTL8723D, Bluetooth 4.2) sends one
-# advertisement at a time; BlueZ rotates between ours and Victron's.
-# Use the shortest interval a non-connectable advertisement may have
-# (100 ms), so a phone at the edge of the range gets as many packets as
-# possible.
-INTERVAL_MS = 100
+PERIOD_S = 10
+# 4 packets a second: plenty for a phone nearby, and easy on the chip
+INTERVAL_MS = 250
 
 U16_NA = 0xFFFF
 I16_NA = 0x7FFF
@@ -56,32 +58,53 @@ def log(*a):
 	print(*a, flush=True)
 
 
+def u16(v, scale):
+	return U16_NA if v is None else max(0, min(0xFFFE, int(round(v * scale))))
+
+
+def i16(v, scale):
+	return I16_NA if v is None else max(-0x7FFF, min(0x7FFE, int(round(v * scale))))
+
+
+def pack(v):
+	cmin, cmax = v['cell_min'], v['cell_max']
+	delta = 0xFF if cmin is None or cmax is None else \
+		max(0, min(0xFE, int(round((cmax - cmin) * 1000))))
+	return b'MB' + struct.pack('<BHHhhhHBHH', 3,
+				   u16(v['soc'], 10), u16(v['voltage'], 100),
+				   i16(v['current'], 10), i16(v['power'], 1),
+				   i16(v['temperature'], 10), u16(cmin, 1000), delta,
+				   u16(v['solar'], 1), u16(v['ac'], 1)) + v['ip']
+
+
+def cerbo_ip():
+	# 'ap0 172.24.24.1/24' lines; prefer a real LAN address
+	try:
+		out = subprocess.run(['ip', '-4', '-o', 'addr'], capture_output=True,
+				     text=True, timeout=5).stdout
+	except (OSError, subprocess.SubprocessError):
+		return bytes(4)
+	lan = ap = None
+	for line in out.splitlines():
+		f = line.split()
+		if len(f) < 4:
+			continue
+		ifc, addr = f[1], f[3].split('/')[0]
+		if ifc == 'lo' or ifc.startswith('ll-') or addr.startswith('169.254.'):
+			continue
+		if ifc == 'ap0':
+			ap = addr
+		elif lan is None:
+			lan = addr
+	addr = lan or ap
+	return socket.inet_aton(addr) if addr else bytes(4)
+
+
 class Advertisement(dbus.service.Object):
-	def __init__(self, bus, quit_cb):
+	def __init__(self, bus, payload, quit_cb):
 		self.quit_cb = quit_cb
-		self.payload = self.pack([None] * 10, 0)
+		self.payload = payload
 		dbus.service.Object.__init__(self, bus, AD_PATH)
-
-	@staticmethod
-	def pack(vals, counter):
-		soc, volt, cur, power, ttg, temp, cmin, cmax, pv, ac = vals
-
-		def u16(v, scale):
-			if v is None:
-				return U16_NA
-			return max(0, min(0xFFFE, int(round(v * scale))))
-
-		def i16(v, scale):
-			if v is None:
-				return I16_NA
-			return max(-0x7FFF, min(0x7FFE, int(round(v * scale))))
-
-		return b'MB' + struct.pack('<BHHhhHBhHHHH', 2, u16(soc, 10), u16(volt, 100),
-					   i16(cur, 10), i16(power, 1),
-					   u16(None if ttg is None else ttg / 60, 1),
-					   counter & 0xFF, i16(temp, 10),
-					   u16(cmin, 1000), u16(cmax, 1000),
-					   u16(pv, 1), u16(ac, 1))
 
 	def props(self):
 		return {
@@ -120,26 +143,63 @@ def get_value(bus, path, service='com.victronenergy.system'):
 	if service is None:
 		return None
 	try:
-		obj = bus.get_object(service, path)
-		v = obj.GetValue(dbus_interface='com.victronenergy.BusItem')
+		v = bus.get_object(service, path).GetValue(dbus_interface='com.victronenergy.BusItem')
 	except dbus.exceptions.DBusException:
 		return None
 	# invalid values are empty arrays
 	if isinstance(v, dbus.Array):
 		return None
+	if isinstance(v, dbus.String):
+		return str(v)
 	try:
 		return float(v)
 	except (TypeError, ValueError):
 		return None
 
 
-def get_value_raw(bus, path):
-	try:
-		obj = bus.get_object('com.victronenergy.system', path)
-		v = obj.GetValue(dbus_interface='com.victronenergy.BusItem')
-	except dbus.exceptions.DBusException:
-		return None
-	return None if isinstance(v, dbus.Array) else v
+class Reader:
+	def __init__(self, bus):
+		self.bus = bus
+		self.battery = None
+
+	def battery_service(self):
+		# '/ActiveBatteryService' is like 'com.victronenergy.battery/512':
+		# find the bus name with that device instance
+		active = get_value(self.bus, '/ActiveBatteryService')
+		if not isinstance(active, str) or '/' not in active:
+			return None
+		kind, inst = active.rsplit('/', 1)
+		try:
+			inst = float(inst)
+		except ValueError:
+			return None
+		if self.battery and get_value(self.bus, '/DeviceInstance', self.battery) == inst:
+			return self.battery
+		self.battery = None
+		for name in self.bus.list_names():
+			if name.startswith(kind + '.') and \
+			   get_value(self.bus, '/DeviceInstance', name) == inst:
+				self.battery = str(name)
+				break
+		return self.battery
+
+	def read(self):
+		g = lambda p: get_value(self.bus, p)
+		bat = self.battery_service()
+		ac = [g('/Ac/Consumption/L%d/Power' % i) for i in (1, 2, 3)]
+		ac = [x for x in ac if x is not None]
+		return {
+			'soc': g('/Dc/Battery/Soc'),
+			'voltage': g('/Dc/Battery/Voltage'),
+			'current': g('/Dc/Battery/Current'),
+			'power': g('/Dc/Battery/Power'),
+			'temperature': g('/Dc/Battery/Temperature'),
+			'cell_min': get_value(self.bus, '/System/MinCellVoltage', bat),
+			'cell_max': get_value(self.bus, '/System/MaxCellVoltage', bat),
+			'solar': g('/Dc/Pv/Power'),
+			'ac': sum(ac) if ac else None,
+			'ip': cerbo_ip(),
+		}
 
 
 def main():
@@ -152,45 +212,12 @@ def main():
 		status[0] = code
 		loop.quit()
 
-	ad = Advertisement(bus, quit)
-	counter = [0]
-
-	battery = [None]
-
-	def battery_service():
-		# '/ActiveBatteryService' is 'com.victronenergy.battery/512':
-		# find the bus name with that device instance
-		active = get_value_raw(bus, '/ActiveBatteryService')
-		if not active or '/' not in str(active):
-			return None
-		kind, inst = str(active).rsplit('/', 1)
-		if battery[0] and str(get_value(bus, '/DeviceInstance', battery[0])) == str(float(inst)):
-			return battery[0]
-		battery[0] = None
-		for name in bus.list_names():
-			if name.startswith(kind + '.') and \
-			   get_value(bus, '/DeviceInstance', name) == float(inst):
-				battery[0] = str(name)
-				break
-		return battery[0]
+	reader = Reader(bus)
+	ad = Advertisement(bus, pack(reader.read()), quit)
 
 	def update():
-		vals = [get_value(bus, '/Dc/Battery/' + p)
-			for p in ('Soc', 'Voltage', 'Current', 'Power', 'TimeToGo', 'Temperature')]
-		bat = battery_service()
-		vals += [get_value(bus, '/System/MinCellVoltage', bat),
-			 get_value(bus, '/System/MaxCellVoltage', bat),
-			 get_value(bus, '/Dc/Pv/Power')]
-		ac = [get_value(bus, '/Ac/Consumption/L%d/Power' % i) for i in (1, 2, 3)]
-		ac = [v for v in ac if v is not None]
-		vals.append(sum(ac) if ac else None)
-		new = ad.pack(vals, counter[0])
-		if new[:13] + new[14:] != ad.payload[:13] + ad.payload[14:]:
-			counter[0] = (counter[0] + 1) & 0xFF
-			ad.set_payload(ad.pack(vals, counter[0]))
+		ad.set_payload(pack(reader.read()))
 		return True
-
-	update()
 
 	mgr = dbus.Interface(bus.get_object('org.bluez', '/org/bluez/hci0'),
 			     'org.bluez.LEAdvertisingManager1')
@@ -212,8 +239,7 @@ def main():
 			quit(1)
 
 	bus.add_signal_receiver(owner_changed, signal_name='NameOwnerChanged',
-				dbus_interface='org.freedesktop.DBus',
-				arg0='org.bluez')
+				dbus_interface='org.freedesktop.DBus', arg0='org.bluez')
 
 	GLib.timeout_add_seconds(PERIOD_S, update)
 	loop.run()

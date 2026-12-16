@@ -21,31 +21,41 @@ ADAPTER = '/org/bluez/hci0'
 
 
 def decode(data):
-	if len(data) < 14 or data[:2] != b'MB' or data[2] not in (1, 2):
+	if len(data) < 14 or data[:2] != b'MB' or data[2] not in (1, 2, 3):
 		return None
-	_, soc, volt, cur, power, ttg, counter = struct.unpack('<BHHhhHB', data[2:14])
-	r = {
-		'soc': None if soc == 0xFFFF else soc / 10,
-		'voltage': None if volt == 0xFFFF else volt / 100,
-		'current': None if cur == 0x7FFF else cur / 10,
-		'power': None if power == 0x7FFF else power,
-		'time_to_go_min': None if ttg == 0xFFFF else ttg,
-		'counter': counter,
-		'temperature': None, 'cell_min': None, 'cell_max': None,
-		'solar_power': None, 'ac_loads': None,
-	}
-	# Same rule as the Venus OS GUI: the sign of the battery current
-	# (0.1 A dead band, the resolution of the broadcast)
-	cur = r['current']
-	r['state'] = None if cur is None else \
-		'charging' if cur > 0.05 else 'discharging' if cur < -0.05 else 'idle'
-	if data[2] >= 2 and len(data) >= 24:
+	ver = data[2]
+	r = dict.fromkeys(('soc', 'voltage', 'current', 'power', 'time_to_go_min',
+			   'temperature', 'cell_min', 'cell_max', 'solar_power',
+			   'ac_loads', 'ip'))
+	soc, volt, cur, power = struct.unpack('<HHhh', data[3:11])
+	r['soc'] = None if soc == 0xFFFF else soc / 10
+	r['voltage'] = None if volt == 0xFFFF else volt / 100
+	r['current'] = None if cur == 0x7FFF else cur / 10
+	r['power'] = None if power == 0x7FFF else power
+	if ver in (1, 2):
+		ttg, = struct.unpack('<H', data[11:13])
+		r['time_to_go_min'] = None if ttg == 0xFFFF else ttg
+	if ver == 2 and len(data) >= 24:
 		temp, cmin, cmax, pv, ac = struct.unpack('<hHHHH', data[14:24])
 		r['temperature'] = None if temp == 0x7FFF else temp / 10
 		r['cell_min'] = None if cmin == 0xFFFF else cmin / 1000
 		r['cell_max'] = None if cmax == 0xFFFF else cmax / 1000
 		r['solar_power'] = None if pv == 0xFFFF else pv
 		r['ac_loads'] = None if ac == 0xFFFF else ac
+	if ver == 3 and len(data) >= 24:
+		temp, cmin, delta, pv, ac = struct.unpack('<hHBHH', data[11:20])
+		r['temperature'] = None if temp == 0x7FFF else temp / 10
+		r['cell_min'] = None if cmin == 0xFFFF else cmin / 1000
+		r['cell_max'] = None if cmin == 0xFFFF or delta == 0xFF else (cmin + delta) / 1000
+		r['solar_power'] = None if pv == 0xFFFF else pv
+		r['ac_loads'] = None if ac == 0xFFFF else ac
+		ip = data[20:24]
+		r['ip'] = None if ip == bytes(4) else '.'.join(str(b) for b in ip)
+	# Same rule as the Venus OS GUI: the sign of the battery current
+	# (0.1 A dead band, the resolution of the broadcast)
+	cur = r['current']
+	r['state'] = None if cur is None else \
+		'charging' if cur > 0.05 else 'discharging' if cur < -0.05 else 'idle'
 	return r
 
 
@@ -61,12 +71,13 @@ def show(r, as_json):
 	ttg = '' if ttg is None else '  %dh%02d left' % divmod(ttg, 60)
 	print('Battery %s  %s  %s  %s  %s%s\n'
 	      'Temp %s  cells %s - %s\n'
-	      'Solar %s  AC loads %s' % (
+	      'Solar %s  AC loads %s%s' % (
 		fmt(r['soc'], '%.1f', ' %'), r['state'] or '?',
 		fmt(r['voltage'], '%.2f', ' V'), fmt(r['current'], '%+.1f', ' A'), fmt(r['power'], '%+d', ' W'), ttg,
 		fmt(r['temperature'], '%.1f', ' °C'), fmt(r['cell_min'], '%.3f', ''),
 		fmt(r['cell_max'], '%.3f', ' V'), fmt(r['solar_power'], '%d', ' W'),
-		fmt(r['ac_loads'], '%d', ' W')), flush=True)
+		fmt(r['ac_loads'], '%d', ' W'),
+		'' if r['ip'] is None else '  Cerbo IP %s' % r['ip']), flush=True)
 
 
 def main():
@@ -86,7 +97,7 @@ def main():
 		r = decode(bytes(md[COMPANY]))
 		if r is None:
 			return
-		key = tuple(v for k, v in r.items() if k != 'counter')
+		key = tuple(r.values())
 		if key != state['last']:
 			state['last'] = key
 			show(r, as_json)

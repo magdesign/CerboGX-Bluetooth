@@ -6,4 +6,6 @@ pkill -f "$DIR/magi-ble-battery.py" 2>/dev/null
 rm -f /var/run/magi-ble-battery.pid /var/log/magi-ble-battery.log
 [ -f /data/rc.local ] && sed -i "/# magi-ble-battery/d" /data/rc.local
 rm -rf "$DIR"
+# Victron's own Bluetooth advertisement (VictronConnect) on again
+svc -u /service/vesmart-server 2>/dev/null
 echo "removed"
