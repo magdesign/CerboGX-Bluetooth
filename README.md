@@ -138,16 +138,14 @@ cells 3.330 - 3.333 V
 
 AC loads 43 W
 Solar in 0 W
-Generator on (state of charge)
-  but no power at the AC input!
-AC input none
 
+Genset On
 Cerbo IP 172.24.24.1
 ```
 
-"Generator on" is the Cerbo's start signal (its relay). "but no power
-at the AC input!" means the Cerbo asks for the generator but the
-MultiPlus gets nothing from it (generator off, out of fuel, breaker).
+"Genset On" is the Cerbo's generator start signal (its relay). The
+broadcast carries more (reason, manual start, auto start, error, AC
+input); `--json` shows all of it.
 
 `charging` / `discharging` / `idle` comes from the sign of the battery
 current (as in the Venus OS GUI): above +0.1 A charging, below -0.1 A

@@ -25,22 +25,6 @@ GEN_REASONS = {0: 'stopped', 1: 'manual', 2: 'test run', 3: 'loss of communicati
 	       7: 'battery voltage', 8: 'inverter temperature', 9: 'inverter overload'}
 
 
-def gen_text(g):
-	if g['error']:
-		return 'error'
-	if not g['running']:
-		text = 'off'
-	else:
-		# the Cerbo's start signal; whether power comes: see AC input
-		text = 'on (%s)' % g['reason']
-	extra = []
-	if g['manual_start']:
-		extra.append('manual start on')
-	if not g['auto_start']:
-		extra.append('auto start off')
-	return text + (', ' + ', '.join(extra) if extra else '')
-
-
 def decode(data):
 	if len(data) < 14 or data[:2] != b'MB' or data[2] not in (1, 2, 3, 4):
 		return None
@@ -116,16 +100,15 @@ def show(r, as_json):
 		'AC loads %s' % fmt(r['ac_loads'], '%d', ' W'),
 		'Solar in %s' % fmt(r['solar_power'], '%d', ' W'),
 	]
-	if r['generator'] is not None:
-		lines.append('Generator %s' % gen_text(r['generator']))
-		if r['generator']['running'] and r['ac_in'] is False:
-			lines.append('  but no power at the AC input!')
-	if r['ac_in'] is not None:
-		lines.append('AC input %s' % ('connected' if r['ac_in'] else 'none'))
 	if r['time_to_go_min'] is not None:
 		lines.insert(2, 'Time to go %dh%02d' % divmod(r['time_to_go_min'], 60))
+	tail = []
+	if r['generator'] is not None:
+		tail.append('Genset %s' % ('On' if r['generator']['running'] else 'Off'))
 	if r['ip'] is not None:
-		lines += ['', 'Cerbo IP %s' % r['ip']]
+		tail.append('Cerbo IP %s' % r['ip'])
+	if tail:
+		lines += [''] + tail
 	print('\n'.join(lines), flush=True)
 
 
