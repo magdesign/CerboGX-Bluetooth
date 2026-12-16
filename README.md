@@ -122,7 +122,7 @@ current (as in the Venus OS GUI): above +0.1 A charging, below -0.1 A
 discharging. It is worked out on the phone, so the broadcast stays the
 same.
 
-It gives up after 30 s with `no Victron battery broadcast found` (exit
+It gives up after 60 s with `no Victron battery broadcast found` (exit
 code 1) when the Cerbo is out of range or the broadcast is not running.
 
 Remove: `rm ~/.local/bin/read-battery.py`.
@@ -167,8 +167,25 @@ Things to know:
 
 ## Troubleshooting
 
-Once the phone stopped receiving anything from the Cerbo (not even
-Victron's own Cerbo advertisement) while the Cerbo still reported
-advertising as enabled; the SmartSolar was still received. Rebooting
-the Cerbo fixed it, and the broadcast started again by itself
-(`/data/rc.local`).
+The Cerbo's Bluetooth (a Realtek RTL8723D Wi-Fi + Bluetooth chip on USB
+inside the case) is much weaker than a SmartSolar's: in one test the Cerbo
+received the SmartSolar at -48 dBm, a PC further away still at -78
+dBm, but that PC did not hear the Cerbo at all. Near the edge of the
+range packets get through only now and then, so a read can take from a
+few seconds to a minute, or fail.
+
+To help with that, the broadcast uses a 100 ms interval (the shortest
+allowed for this kind of advertisement; Victron's own uses 152.5 ms)
+and the reader waits up to 60 s. A BlueZ advertisement `Duration`
+(more air time for ours) is not used: with it the Cerbo stopped
+sending Victron's advertisement, so VictronConnect would not find the
+Cerbo any more.
+
+What really helps is a shorter distance or fewer walls between the
+phone and the Cerbo.
+
+Once (2026-12-16) the phone received nothing from the Cerbo for a long
+time, not even Victron's own Cerbo advertisement, while the Cerbo
+reported advertising as enabled; rebooting the Cerbo made it work
+again. Reloading the Bluetooth firmware or switching Bluetooth off and
+on did not help, so it was probably the range and not the Cerbo.

@@ -41,6 +41,12 @@ AD_PATH = '/com/magi/battery/advertisement0'
 AD_IFACE = 'org.bluez.LEAdvertisement1'
 PROP_IFACE = 'org.freedesktop.DBus.Properties'
 PERIOD_S = 5
+# The Cerbo's controller (RTL8723D, Bluetooth 4.2) sends one
+# advertisement at a time; BlueZ rotates between ours and Victron's.
+# Use the shortest interval a non-connectable advertisement may have
+# (100 ms), so a phone at the edge of the range gets as many packets as
+# possible.
+INTERVAL_MS = 100
 
 U16_NA = 0xFFFF
 I16_NA = 0x7FFF
@@ -81,6 +87,8 @@ class Advertisement(dbus.service.Object):
 		return {
 			'Type': 'broadcast',
 			'Discoverable': dbus.Boolean(False),
+			'MinInterval': dbus.UInt32(INTERVAL_MS),
+			'MaxInterval': dbus.UInt32(INTERVAL_MS),
 			'ManufacturerData': dbus.Dictionary(
 				{dbus.UInt16(COMPANY): dbus.Array(self.payload, signature='y')},
 				signature='qv'),

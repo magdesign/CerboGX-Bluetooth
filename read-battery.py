@@ -3,7 +3,7 @@
 # Victron Cerbo GX over Bluetooth LE. Listens only: no pairing, no
 # connection, no Wi-Fi. Needs bluetooth on.
 #
-#   read-battery.py            print once and exit (timeout 30 s)
+#   read-battery.py            print once and exit (timeout 60 s)
 #   read-battery.py --watch    print every change
 #   read-battery.py --json     one JSON line (for the bar/scripts)
 
@@ -14,7 +14,7 @@ import sys
 from gi.repository import Gio, GLib
 
 COMPANY = 0xFFFF
-TIMEOUT_S = 30
+TIMEOUT_S = 60
 
 BZ = 'org.bluez'
 ADAPTER = '/org/bluez/hci0'
