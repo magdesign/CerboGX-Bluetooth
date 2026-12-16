@@ -25,7 +25,9 @@ voltage, current, power and temperature
 (`com.victronenergy.system /Dc/Battery/*`), lowest and highest cell
 voltage (from the active battery service, i.e. the BMS), solar power
 (`/Dc/Pv/Power`), AC loads (`/Ac/Consumption/L1..L3/Power`, summed)
-and its own IPv4 address, and puts them in a Bluetooth LE
+the generator start/stop state
+(`com.victronenergy.generator.startstop0`), whether the MultiPlus has
+power at its AC input, and its own IPv4 address, and puts them in a Bluetooth LE
 advertisement sent every 250 ms.
 
 **Victron's own Bluetooth advertisement is switched off**
@@ -41,17 +43,19 @@ or Ethernet; `uninstall.sh` switches Victron's advertisement on again.
 Manufacturer data, company id `0xFFFF` (no company, so Victron apps
 ignore it), 24 bytes, little endian (with the flags this fills the 31
 bytes of an advertisement exactly). The reader also understands the
-older versions 1 and 2 (same first 11 bytes, then time to go and a
-counter; no IP).
+older versions: 1 and 2 (bytes 9-10 battery power, then time to go
+and a counter; no IP) and 3 (bytes 9-10 battery power). Version 4
+sends no battery power; the reader shows voltage x current.
 
 | Offset | Type | Value |
 |---|---|---|
 | 0 | 2 bytes | `MB` (magic) |
-| 2 | u8 | version, 3 |
+| 2 | u8 | version, 4 |
 | 3 | u16 | state of charge, 0.1 % (`0xFFFF` unknown) |
 | 5 | u16 | voltage, 0.01 V (`0xFFFF` unknown) |
 | 7 | i16 | current, 0.1 A, + = charging (`0x7FFF` unknown) |
-| 9 | i16 | power, W (`0x7FFF` unknown) |
+| 9 | u8 | generator (`0xFF` no generator start/stop): bit 0 on (the Cerbo's start signal), bit 1 manual start, bit 2 auto start enabled, bit 3 error, bits 4-7 reason (`/RunningByConditionCode`: 0 stopped, 1 manual, 2 test run, 3 loss of communication, 4 SoC, 5 AC load, 6 battery current, 7 battery voltage, 8 inverter temperature, 9 inverter overload) |
+| 10 | u8 | AC input of the MultiPlus: bit 0 known, bit 1 connected |
 | 11 | i16 | battery temperature, 0.1 °C (`0x7FFF` unknown) |
 | 13 | u16 | lowest cell voltage, mV (`0xFFFF` unknown) |
 | 15 | u8 | highest minus lowest cell voltage, mV (`0xFF` unknown) |
@@ -134,9 +138,16 @@ cells 3.330 - 3.333 V
 
 AC loads 43 W
 Solar in 0 W
+Generator on (state of charge)
+  but no power at the AC input!
+AC input none
 
 Cerbo IP 172.24.24.1
 ```
+
+"Generator on" is the Cerbo's start signal (its relay). "but no power
+at the AC input!" means the Cerbo asks for the generator but the
+MultiPlus gets nothing from it (generator off, out of fuel, breaker).
 
 `charging` / `discharging` / `idle` comes from the sign of the battery
 current (as in the Venus OS GUI): above +0.1 A charging, below -0.1 A

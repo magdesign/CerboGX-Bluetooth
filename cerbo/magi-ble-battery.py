@@ -14,14 +14,23 @@
 # commands a second around the clock; after a while the chip stopped
 # sending anything until the Cerbo was rebooted.
 #
-# Payload version 3, little endian, 24 bytes (with the flags BlueZ adds
+# Payload version 4, little endian, 24 bytes (with the flags BlueZ adds
 # this fills the 31 bytes of an advertisement):
 #   0  'M' 'B'   magic
-#   2  u8        version (3)
+#   2  u8        version (4)
 #   3  u16       state of charge, 0.1 %          (0xFFFF = unknown)
 #   5  u16       voltage, 0.01 V                 (0xFFFF = unknown)
 #   7  i16       current, 0.1 A, + = charging    (0x7FFF = unknown)
-#   9  i16       power, W                        (0x7FFF = unknown)
+#   9  u8        generator (0xFF = no generator start/stop service):
+#                bit 0 running, bit 1 manual start on, bit 2 auto start
+#                enabled, bit 3 error; bits 4-7 the reason it runs
+#                (/RunningByConditionCode: 0 stopped, 1 manual, 2 test
+#                run, 3 loss of communication, 4 SoC, 5 AC load,
+#                6 battery current, 7 battery voltage, 8 inverter high
+#                temperature, 9 inverter overload; 15 = 15 or more)
+#  10  u8        AC input of the inverter/charger (VE.Bus): bit 0 known,
+#                bit 1 connected (power present and accepted)
+#                (battery power is not sent: the reader uses V x I)
 #  11  i16       battery temperature, 0.1 degC   (0x7FFF = unknown)
 #  13  u16       lowest cell voltage, mV         (0xFFFF = unknown)
 #  15  u8        highest minus lowest cell, mV   (0xFF = unknown)
@@ -70,9 +79,9 @@ def pack(v):
 	cmin, cmax = v['cell_min'], v['cell_max']
 	delta = 0xFF if cmin is None or cmax is None else \
 		max(0, min(0xFE, int(round((cmax - cmin) * 1000))))
-	return b'MB' + struct.pack('<BHHhhhHBHH', 3,
+	return b'MB' + struct.pack('<BHHhBBhHBHH', 4,
 				   u16(v['soc'], 10), u16(v['voltage'], 100),
-				   i16(v['current'], 10), i16(v['power'], 1),
+				   i16(v['current'], 10), v['generator'], v['ac_in'],
 				   i16(v['temperature'], 10), u16(cmin, 1000), delta,
 				   u16(v['solar'], 1), u16(v['ac'], 1)) + v['ip']
 
@@ -183,16 +192,30 @@ class Reader:
 				break
 		return self.battery
 
+	def generator(self):
+		svc = 'com.victronenergy.generator.startstop0'
+		state = get_value(self.bus, '/State', svc)
+		if state is None:
+			return 0xFF
+		flag = lambda p: 1 if get_value(self.bus, p, svc) else 0
+		cond = get_value(self.bus, '/RunningByConditionCode', svc)
+		cond = 0 if cond is None else min(15, int(cond))
+		return (1 if state == 1 else 0) | flag('/ManualStart') << 1 | \
+			flag('/AutoStartEnabled') << 2 | (1 if state == 10 else 0) << 3 | cond << 4
+
 	def read(self):
 		g = lambda p: get_value(self.bus, p)
 		bat = self.battery_service()
 		ac = [g('/Ac/Consumption/L%d/Power' % i) for i in (1, 2, 3)]
 		ac = [x for x in ac if x is not None]
+		vebus = get_value(self.bus, '/VebusService')
+		conn = get_value(self.bus, '/Ac/ActiveIn/Connected', vebus if isinstance(vebus, str) else None)
 		return {
+			'ac_in': 0 if conn is None else 1 | (2 if conn else 0),
+			'generator': self.generator(),
 			'soc': g('/Dc/Battery/Soc'),
 			'voltage': g('/Dc/Battery/Voltage'),
 			'current': g('/Dc/Battery/Current'),
-			'power': g('/Dc/Battery/Power'),
 			'temperature': g('/Dc/Battery/Temperature'),
 			'cell_min': get_value(self.bus, '/System/MinCellVoltage', bat),
 			'cell_max': get_value(self.bus, '/System/MaxCellVoltage', bat),

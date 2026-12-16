@@ -20,18 +20,52 @@ BZ = 'org.bluez'
 ADAPTER = '/org/bluez/hci0'
 
 
+GEN_REASONS = {0: 'stopped', 1: 'manual', 2: 'test run', 3: 'loss of communication',
+	       4: 'state of charge', 5: 'AC load', 6: 'battery current',
+	       7: 'battery voltage', 8: 'inverter temperature', 9: 'inverter overload'}
+
+
+def gen_text(g):
+	if g['error']:
+		return 'error'
+	if not g['running']:
+		text = 'off'
+	else:
+		# the Cerbo's start signal; whether power comes: see AC input
+		text = 'on (%s)' % g['reason']
+	extra = []
+	if g['manual_start']:
+		extra.append('manual start on')
+	if not g['auto_start']:
+		extra.append('auto start off')
+	return text + (', ' + ', '.join(extra) if extra else '')
+
+
 def decode(data):
-	if len(data) < 14 or data[:2] != b'MB' or data[2] not in (1, 2, 3):
+	if len(data) < 14 or data[:2] != b'MB' or data[2] not in (1, 2, 3, 4):
 		return None
 	ver = data[2]
 	r = dict.fromkeys(('soc', 'voltage', 'current', 'power', 'time_to_go_min',
 			   'temperature', 'cell_min', 'cell_max', 'solar_power',
-			   'ac_loads', 'ip'))
-	soc, volt, cur, power = struct.unpack('<HHhh', data[3:11])
+			   'ac_loads', 'ip', 'generator', 'ac_in'))
+	soc, volt, cur = struct.unpack('<HHh', data[3:9])
 	r['soc'] = None if soc == 0xFFFF else soc / 10
 	r['voltage'] = None if volt == 0xFFFF else volt / 100
 	r['current'] = None if cur == 0x7FFF else cur / 10
-	r['power'] = None if power == 0x7FFF else power
+	if ver < 4:
+		power, = struct.unpack('<h', data[9:11])
+		r['power'] = None if power == 0x7FFF else power
+	elif r['voltage'] is not None and r['current'] is not None:
+		r['power'] = round(r['voltage'] * r['current'])
+	if ver >= 4 and data[10] & 1:
+		r['ac_in'] = bool(data[10] & 2)
+	if ver >= 4 and data[9] != 0xFF:
+		g = data[9]
+		r['generator'] = {
+			'running': bool(g & 1), 'manual_start': bool(g & 2),
+			'auto_start': bool(g & 4), 'error': bool(g & 8),
+			'reason': GEN_REASONS.get(g >> 4, 'code %d' % (g >> 4)),
+		}
 	if ver in (1, 2):
 		ttg, = struct.unpack('<H', data[11:13])
 		r['time_to_go_min'] = None if ttg == 0xFFFF else ttg
@@ -42,7 +76,7 @@ def decode(data):
 		r['cell_max'] = None if cmax == 0xFFFF else cmax / 1000
 		r['solar_power'] = None if pv == 0xFFFF else pv
 		r['ac_loads'] = None if ac == 0xFFFF else ac
-	if ver == 3 and len(data) >= 24:
+	if ver >= 3 and len(data) >= 24:
 		temp, cmin, delta, pv, ac = struct.unpack('<hHBHH', data[11:20])
 		r['temperature'] = None if temp == 0x7FFF else temp / 10
 		r['cell_min'] = None if cmin == 0xFFFF else cmin / 1000
@@ -82,6 +116,12 @@ def show(r, as_json):
 		'AC loads %s' % fmt(r['ac_loads'], '%d', ' W'),
 		'Solar in %s' % fmt(r['solar_power'], '%d', ' W'),
 	]
+	if r['generator'] is not None:
+		lines.append('Generator %s' % gen_text(r['generator']))
+		if r['generator']['running'] and r['ac_in'] is False:
+			lines.append('  but no power at the AC input!')
+	if r['ac_in'] is not None:
+		lines.append('AC input %s' % ('connected' if r['ac_in'] else 'none'))
 	if r['time_to_go_min'] is not None:
 		lines.insert(2, 'Time to go %dh%02d' % divmod(r['time_to_go_min'], 60))
 	if r['ip'] is not None:
