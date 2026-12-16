@@ -12,6 +12,7 @@ cerbo/magi-ble-battery.py   broadcaster, runs on the Cerbo
 cerbo/run.sh                restarts it if it stops
 cerbo/install.sh            installs it on the Cerbo (also autostart)
 cerbo/uninstall.sh          removes it again
+wifi-name/                  optional: give the Cerbo's Wi-Fi hotspot its own name
 read-battery.py             reader, runs on the phone (OP6, Poco, any Linux with BlueZ)
 ```
 
@@ -125,6 +126,44 @@ It gives up after 30 s with `no Victron battery broadcast found` (exit
 code 1) when the Cerbo is out of range or the broadcast is not running.
 
 Remove: `rm ~/.local/bin/read-battery.py`.
+
+## Optional: rename the Cerbo's Wi-Fi hotspot
+
+Venus OS names its hotspot `venus-<serial>-<id>` and has no setting to
+change it. At every start it writes `/run/hostapd.conf`, and only if
+that file does not exist yet. `wifi-name/wifi-name.sh` waits for the
+file, replaces the `ssid=` line and restarts the hotspot. The key stays
+the factory one (as on the sticker).
+
+Install (`solarsystem-01` is the new name):
+```
+scp -r wifi-name root@172.24.24.1:/tmp/
+ssh root@172.24.24.1 "cd /tmp/wifi-name && sh install.sh solarsystem-01; rm -rf /tmp/wifi-name"
+```
+The hotspot restarts and the connection drops: connect to the new
+name with the same key. The Cerbo stays at `172.24.24.1`. On a phone
+with NetworkManager, the saved connection can be renamed instead of
+added again:
+```
+nmcli con modify venus-HQ... 802-11-wireless.ssid solarsystem-01 connection.id solarsystem-01
+```
+
+Remove (back to the factory name; the connection drops again):
+```
+scp wifi-name/uninstall.sh root@172.24.24.1:/tmp/
+ssh root@172.24.24.1 "sh /tmp/uninstall.sh; rm /tmp/uninstall.sh"
+```
+
+Things to know:
+- The name and QR code on the Cerbo's sticker no longer match.
+- Every device that knew the old name has to connect again.
+- If a Venus OS update changes how the hotspot is set up, the Cerbo
+  falls back to the factory name; nothing else breaks.
+- If the hotspot does not come up, the Cerbo can still be reached via
+  its screen or Remote Console, Ethernet, or VictronConnect over
+  Bluetooth. Removing the `# magi-wifi-name` line from `/data/rc.local`
+  and rebooting restores the factory name.
+- Log: `/var/log/magi-wifi-name.log`.
 
 ## Troubleshooting
 
