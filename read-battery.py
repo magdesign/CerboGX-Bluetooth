@@ -63,21 +63,30 @@ def fmt(v, f, unit):
 	return '?' if v is None else (f % v) + unit
 
 
+def num(v, unit):
+	# 65 instead of 65.0, 65.5 stays
+	return '?' if v is None else ('%.1f' % v).rstrip('0').rstrip('.') + unit
+
+
 def show(r, as_json):
 	if as_json:
 		print(json.dumps(r), flush=True)
 		return
-	ttg = r['time_to_go_min']
-	ttg = '' if ttg is None else '  %dh%02d left' % divmod(ttg, 60)
-	print('Battery %s  %s  %s  %s  %s%s\n'
-	      'Temp %s  cells %s - %s\n'
-	      'Solar %s  AC loads %s%s' % (
-		fmt(r['soc'], '%.1f', ' %'), r['state'] or '?',
-		fmt(r['voltage'], '%.2f', ' V'), fmt(r['current'], '%+.1f', ' A'), fmt(r['power'], '%+d', ' W'), ttg,
-		fmt(r['temperature'], '%.1f', ' °C'), fmt(r['cell_min'], '%.3f', ''),
-		fmt(r['cell_max'], '%.3f', ' V'), fmt(r['solar_power'], '%d', ' W'),
-		fmt(r['ac_loads'], '%d', ' W'),
-		'' if r['ip'] is None else '  Cerbo IP %s' % r['ip']), flush=True)
+	lines = [
+		'Battery %s %s' % (num(r['soc'], '%'), r['state'] or ''),
+		'%s %s %s' % (fmt(r['voltage'], '%.2f', ' V'), fmt(r['current'], '%+.1f', ' A'),
+			      fmt(r['power'], '%+d', ' W')),
+		'Temp %s' % num(r['temperature'], '°C'),
+		'cells %s - %s' % (fmt(r['cell_min'], '%.3f', ''), fmt(r['cell_max'], '%.3f', ' V')),
+		'',
+		'AC loads %s' % fmt(r['ac_loads'], '%d', ' W'),
+		'Solar in %s' % fmt(r['solar_power'], '%d', ' W'),
+	]
+	if r['time_to_go_min'] is not None:
+		lines.insert(2, 'Time to go %dh%02d' % divmod(r['time_to_go_min'], 60))
+	if r['ip'] is not None:
+		lines += ['', 'Cerbo IP %s' % r['ip']]
+	print('\n'.join(lines), flush=True)
 
 
 def main():

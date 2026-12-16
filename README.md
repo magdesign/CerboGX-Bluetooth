@@ -120,12 +120,22 @@ scp read-battery.py op6:.local/bin/
 Use (on the OP6):
 ```
 bluetoothctl power on
-~/.local/bin/read-battery.py              # once, prints:
-                                          #   Battery 55.0 %  discharging  49.75 V  -1.1 A  -54 W
-                                          #   Temp 9.0 °C  cells 3.316 - 3.320 V
-                                          #   Solar 0 W  AC loads 43 W  Cerbo IP 172.24.24.1
+~/.local/bin/read-battery.py              # once
 ~/.local/bin/read-battery.py --watch      # print every change, Ctrl+C to stop
 ~/.local/bin/read-battery.py --json       # one JSON line, for scripts
+```
+
+Output:
+```
+Battery 65% discharging
+49.95 V -1.1 A -54 W
+Temp 11°C
+cells 3.330 - 3.333 V
+
+AC loads 43 W
+Solar in 0 W
+
+Cerbo IP 172.24.24.1
 ```
 
 `charging` / `discharging` / `idle` comes from the sign of the battery
