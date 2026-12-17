@@ -1,11 +1,11 @@
 # victron-ble-battery
 
-Read the battery state of a Victron system on a phone over Bluetooth:
-no Wi-Fi, no pairing, no connection.
+**Read the battery state of a Victron system over Bluetooth:**
+**no Wi-Fi, no pairing, no connection**
 
 The Cerbo GX already knows the battery state (from the BMS on its
 BMS-Can port). Victron does not send it over Bluetooth, so a small
-script on the Cerbo broadcasts it, and the phone only listens.
+script on the Cerbo broadcasts it, and the bluetooth device only listens.
 
 ```
 cerbo/magi-ble-battery.py   broadcaster, runs on the Cerbo
@@ -16,33 +16,34 @@ wifi-name/                  optional: give the Cerbo's Wi-Fi hotspot its own nam
 read-battery.py             reader, runs on the phone (OP6, Poco, any Linux with BlueZ)
 ```
 
-Tested with a Cerbo GX on Venus OS v3.66 and a OnePlus 6 (Fedora).
+Tested with a Cerbo GX on Venus OS v3.66 and a linuxphone (Fedora), but should work with every device.
 
 ## What is sent
 
 Every 10 s the Cerbo reads from its D-Bus: battery state of charge,
-voltage, current, power and temperature
-(`com.victronenergy.system /Dc/Battery/*`), lowest and highest cell
-voltage (from the active battery service, i.e. the BMS), solar power
-(`/Dc/Pv/Power`), AC loads (`/Ac/Consumption/L1..L3/Power`, summed)
-the generator start/stop state
-(`com.victronenergy.generator.startstop0`), whether the MultiPlus has
+voltage, current, power and temperature\
+(`com.victronenergy.system /Dc/Battery/*`),\
+lowest and highest cell
+voltage (from the active battery service, i.e. the BMS), solar power\
+(`/Dc/Pv/Power`), AC loads (`/Ac/Consumption/L1..L3/Power`, summed)\
+the generator start/stop state\
+(`com.victronenergy.generator.startstop0`),\ 
+whether the MultiPlus has
 power at its AC input, and its own IPv4 address, and puts them in a Bluetooth LE
 advertisement sent every 250 ms.
 
 **Victron's own Bluetooth advertisement is switched off**
-(`vesmart-server`, used by VictronConnect to find the Cerbo and show
-its network settings). The Cerbo's Bluetooth chip (Realtek RTL8723D)
-sends one advertisement at a time; with Victron's and ours, BlueZ
-swapped them every 2 s, about 3 commands a second to the chip around
-the clock, and after a while the chip stopped sending anything until
-the Cerbo was rebooted. With one advertisement the chip gets a few
-commands a minute. VictronConnect still reaches the Cerbo over Wi-Fi
+(`vesmart-server`, used by VictronConnect to find the Cerbo and only show
+its network settings). 
+
+VictronConnect still reaches the Cerbo over Wi-Fi
 or Ethernet; `uninstall.sh` switches Victron's advertisement on again.
 
 Manufacturer data, company id `0xFFFF` (no company, so Victron apps
 ignore it), 24 bytes, little endian (with the flags this fills the 31
-bytes of an advertisement exactly). The reader also understands the
+bytes of an advertisement exactly).
+
+The reader also understands the
 older versions: 1 and 2 (bytes 9-10 battery power, then time to go
 and a counter; no IP) and 3 (bytes 9-10 battery power). Version 4
 sends no battery power; the reader shows voltage x current.
@@ -63,8 +64,11 @@ sends no battery power; the reader shows voltage x current.
 | 18 | u16 | AC loads, W (`0xFFFF` unknown) |
 | 20 | 4 bytes | Cerbo IPv4 address: LAN (Ethernet or Wi-Fi client) if it has one, else its hotspot address; `0.0.0.0` none |
 
-It is not encrypted: anyone nearby with a Bluetooth scanner can read
-the battery level.
+> [!WARNING]
+> It is not encrypted:
+> anyone nearby with a Bluetooth scanner can read the battery level!
+
+
 
 ## Install on the Cerbo
 
@@ -111,17 +115,16 @@ This stops it, removes `/data/magi-ble-battery/` and the line in
 `/data/rc.local`, and switches Victron's own Bluetooth advertisement
 on again. Nothing else on the Cerbo was changed.
 
-## Read the levels on the OP6
+## Read the levels on a bt device
 
-Needs Python 3 with PyGObject (in the magi Fedora image) and bluetooth
-on. The phone has to be within Bluetooth range of the Cerbo.
+Needs Python 3 with PyGObject and bluetooth on.
 
-Install (from this folder on the PC, OP6 on USB):
+Install (from this folder):
 ```
 scp read-battery.py op6:.local/bin/
 ```
 
-Use (on the OP6):
+Useage:
 ```
 bluetoothctl power on
 ~/.local/bin/read-battery.py              # once
@@ -157,7 +160,7 @@ code 1) when the Cerbo is out of range or the broadcast is not running.
 
 Remove: `rm ~/.local/bin/read-battery.py`.
 
-## Optional: rename the Cerbo's Wi-Fi hotspot
+## Optional Info: rename the Cerbo's Wi-Fi hotspot
 
 Venus OS names its hotspot `venus-<serial>-<id>` and has no setting to
 change it. At every start it writes `/run/hostapd.conf`, and only if
