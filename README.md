@@ -14,6 +14,7 @@ cerbo/install.sh            installs it on the Cerbo (also autostart)
 cerbo/uninstall.sh          removes it again
 wifi-name/                  optional: give the Cerbo's Wi-Fi hotspot its own name
 read-battery.py             reader, runs on the phone (OP6, Poco, any Linux with BlueZ)
+gui/                        the same as an app with symbols (GTK 4)
 ```
 
 Tested with a Cerbo GX on Venus OS v3.66 and a linuxphone (Fedora), but should work with every device.
@@ -159,6 +160,39 @@ It gives up after 60 s with `no Victron battery broadcast found` (exit
 code 1) when the Cerbo is out of range or the broadcast is not running.
 
 Remove: `rm ~/.local/bin/read-battery.py`.
+
+## App
+
+<img src="gui/screenshot.png" width="300" alt="Battery with its level, and symbols for solar, loads, temperature, generator, cells and IP">
+
+*Screenshot with sample data.*
+
+Needs GTK 4.14 or newer, PyGObject and BlueZ. Copy this repository to the
+phone and run there (no root needed, run it again to update):
+```
+./gui/install.sh
+```
+Then open **Victron Battery** from the app menu.
+
+| Symbol | Value |
+|---|---|
+| Battery | state of charge: green, orange below 30 %, red below 15 %; a bolt while charging |
+| Sun | solar power |
+| House | AC loads |
+| Thermometer | battery temperature |
+| G in a circle | generator: green when on, red on an error |
+| Three cells | lowest and highest cell voltage |
+| Globe | IP address of the Cerbo |
+
+Below the battery: its power, voltage and current (+ = charging).
+Everything turns grey when the Cerbo was not heard for 60 s. If Bluetooth
+is off, a button switches it on. The app only scans while it is in front
+and the screen is on.
+
+Remove:
+```
+rm ~/.local/bin/victron-battery ~/.local/bin/read-battery.py ~/.local/share/applications/org.magi.victronBattery.desktop
+```
 
 ## Optional Info: rename the Cerbo's Wi-Fi hotspot
 

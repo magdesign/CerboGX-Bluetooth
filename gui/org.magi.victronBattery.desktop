@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Victron Battery
+Comment=Battery, solar and loads from the Cerbo GX over Bluetooth
+Exec=victron-battery
+Icon=battery-good-symbolic
+Terminal=false
+Categories=Utility;
+StartupWMClass=org.magi.victronBattery
