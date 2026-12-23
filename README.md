@@ -120,11 +120,6 @@ on again. Nothing else on the Cerbo was changed.
 
 Needs Python 3 with PyGObject and bluetooth on.
 
-Install (from this folder):
-```
-scp read-battery.py op6:.local/bin/
-```
-
 Useage:
 ```
 bluetoothctl power on
