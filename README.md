@@ -17,6 +17,8 @@ read-battery.py             reader, runs on the phone (OP6, Poco, any Linux with
 gui/                        the same as an app with symbols (GTK 4)
 ```
 
+The script in the gui has a nice UI.
+
 Tested with a Cerbo GX on Venus OS v3.66 and a linuxphone (Fedora), but should work with every device.
 
 ## What is sent
